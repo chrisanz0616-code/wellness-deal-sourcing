@@ -1,0 +1,194 @@
+<!-- ✅ Apply these changes inside your existing single-file page -->
+
+<!-- 1) Add a new column header in the table <thead> (put it after Score, for example) -->
+<th class="text-left p-3">Screen</th>
+
+<script>
+/* 2) Add these helper functions anywhere in your <script> (e.g., under clampRating / calcScore) */
+
+function normalizeStage(stage) {
+  const s = (stage || "").toLowerCase().trim();
+  // map common inputs
+  if (!s) return "";
+  if (s.includes("seed")) return "seed";
+  if (s === "a" || s.includes("series a")) return "a";
+  if (s === "b" || s.includes("series b")) return "b";
+  if (s === "c" || s.includes("series c")) return "c";
+  if (s.includes("d")) return "d";
+  if (s.includes("growth")) return "growth";
+  if (s.includes("late")) return "late";
+  if (s.includes("pe") || s.includes("private equity")) return "pe";
+  if (s.includes("public") || s.includes("ipo")) return "public";
+  return s; // fallback: keep whatever they typed
+}
+
+function stageBucket(stage) {
+  const s = normalizeStage(stage);
+  // Early vs growth buckets for a simple auto-screen
+  if (["seed","pre-seed","angel"].includes(s)) return "early";
+  if (["a"].includes(s)) return "early";
+  if (["b"].includes(s)) return "mid";
+  if (["c","d","growth","late","pe"].includes(s)) return "late";
+  if (["public"].includes(s)) return "public";
+  return ""; // unknown
+}
+
+function autoScreen(score, stageStr) {
+  // score is already weighted; typical default weights sum ~100
+  const bucket = stageBucket(stageStr);
+
+  // Unknown stage: rely mostly on score
+  if (!bucket) {
+    if (score >= 75) return "Pass";
+    if (score >= 55) return "Maybe";
+    return "No";
+  }
+
+  // Early stage: require higher conviction to "Pass"
+  if (bucket === "early") {
+    if (score >= 82) return "Pass";
+    if (score >= 60) return "Maybe";
+    return "No";
+  }
+
+  // Mid (Series B-ish): normal thresholds
+  if (bucket === "mid") {
+    if (score >= 78) return "Pass";
+    if (score >= 55) return "Maybe";
+    return "No";
+  }
+
+  // Late / PE: slightly more lenient on "Pass" if score strong
+  if (bucket === "late") {
+    if (score >= 72) return "Pass";
+    if (score >= 50) return "Maybe";
+    return "No";
+  }
+
+  // Public: treat like late
+  if (bucket === "public") {
+    if (score >= 72) return "Pass";
+    if (score >= 50) return "Maybe";
+    return "No";
+  }
+
+  // default fallback
+  if (score >= 75) return "Pass";
+  if (score >= 55) return "Maybe";
+  return "No";
+}
+
+function screenSelectHTML(rowKey, currentValue, suggestedValue) {
+  const val = currentValue || "";
+  const sugg = suggestedValue || "Maybe";
+  const displaySugg = val ? "" : ` (suggest: ${sugg})`;
+
+  return `
+    <div class="flex items-center gap-2">
+      <select data-key="${rowKey}" data-field="screen"
+        class="border rounded-lg p-2 text-sm">
+        <option value="" ${val === "" ? "selected" : ""}>Auto${displaySugg}</option>
+        <option value="Pass" ${val === "Pass" ? "selected" : ""}>Pass</option>
+        <option value="Maybe" ${val === "Maybe" ? "selected" : ""}>Maybe</option>
+        <option value="No" ${val === "No" ? "selected" : ""}>No</option>
+      </select>
+      <button data-key="${rowKey}" data-action="applySuggested"
+        class="px-2 py-1 text-xs rounded-lg border hover:bg-slate-50">
+        Apply
+      </button>
+    </div>
+  `;
+}
+
+/* 3) In computeIntersection(), add a default field in the row object (only if you haven’t already) */
+// newRows[k] = prior || { ... add:
+ // screen: "",
+
+/* 4) In your render() function, when you map rows and compute score, also compute suggested screen:
+   Find: let rows = Object.values(state.rows || {}).map(r => { ... })
+   Replace that block with this version:
+*/
+</script>
+
+<script>
+/* REPLACE your existing "rows = Object.values(...)" mapping with this */
+
+let rows = Object.values(state.rows || {}).map(r => {
+  const score = calcScore(r.ratings || {}, w);
+  const suggestedScreen = autoScreen(score, r.stage || "");
+  return { ...r, score, suggestedScreen };
+});
+</script>
+
+<script>
+/* 5) In your row HTML (tr.innerHTML), insert the new <td> for Screen.
+   Add it right after the Score column, for example:
+
+   <td class="p-3 font-semibold">${scoreStr}</td>
+   <td class="p-3"> ...screen select... </td>
+
+   Use this:
+*/
+</script>
+
+<script>
+/* Inside your loop in render(), after scoreStr is defined, add: */
+const screenCell = screenSelectHTML(r.key, r.screen || "", r.suggestedScreen);
+
+/* Then in tr.innerHTML, add a new td:
+   ... Score td ...
+   <td class="p-3">${screenCell}</td>
+*/
+</script>
+
+<script>
+/* 6) Update your input change handler to save "screen" too.
+   In the tbody.querySelectorAll("input") handler, you likely also need to listen for "select" and "button".
+   Replace your current listener wiring with this block (drop-in replacement for the section that attaches listeners):
+*/
+
+tbody.querySelectorAll("input, select, button").forEach(el => {
+  el.addEventListener("click", (e) => {
+    const action = e.target.getAttribute("data-action");
+    if (action === "applySuggested") {
+      const key = e.target.getAttribute("data-key");
+      if (!key || !state.rows[key]) return;
+
+      // Recompute suggestion using current weights + current row ratings
+      const wNow = getWeights();
+      const rNow = state.rows[key];
+      const scoreNow = calcScore(rNow.ratings || {}, wNow);
+      const suggested = autoScreen(scoreNow, rNow.stage || "");
+
+      state.rows[key].screen = suggested;
+      saveState(state);
+      render();
+    }
+  });
+
+  el.addEventListener("change", (e) => {
+    const key = e.target.getAttribute("data-key");
+    const field = e.target.getAttribute("data-field");
+    if (!key || !field || !state.rows[key]) return;
+
+    if (field === "notes") {
+      state.rows[key].notes = String(e.target.value || "");
+    } else if (["website","category","stage","revenue","screen"].includes(field)) {
+      state.rows[key][field] = String(e.target.value || "");
+    } else {
+      state.rows[key].ratings[field] = clampRating(e.target.value);
+    }
+
+    saveState(state);
+    render();
+  });
+});
+
+</script>
+
+<script>
+/* 7) OPTIONAL: Include "screen" in CSV export.
+   In export object, add:
+   screen: r.screen || autoScreen(score, r.stage || ""),
+*/
+</script>
